@@ -1128,6 +1128,136 @@ fn a_zoomed_page_pans_sideways_with_a_horizontal_scrollbar() {
     assert!(!app.active_doc().unwrap().can_pan_x());
 }
 
+/// The scrollbars must sit in a gutter painted from the theme, not on top of the
+/// page: in the dark theme a zoomed page used to leave a bright white band under
+/// the horizontal bar.
+#[test]
+fn the_scrollbar_gutters_follow_the_theme() {
+    if !common::pdfium_available() {
+        return;
+    }
+    let dir = TempDir::new("viewer-gutters");
+    let path = build_pdf(&dir, 3);
+    let mut app = App::new(Engine::start(), None, None);
+    app.window = Size::new(900.0, 700.0);
+    app.open_path(path, None);
+    let f = font();
+    let mut bmp = Bitmap::new(900, 700);
+    assert!(pump(&mut app, &mut bmp, &f, |app| {
+        app.active_doc().map(|d| d.is_ready()).unwrap_or(false)
+    }));
+    let content = app.content_rect();
+    // Zoom past the window width so both bars are on screen.
+    app.active_doc_mut()
+        .unwrap()
+        .set_zoom(ZoomMode::Custom, 3.0, content.size());
+    app.frame(&input_none(), &mut bmp, &f);
+    assert!(app.active_doc().unwrap().can_pan_x());
+
+    let mut seen = Vec::new();
+    for dark in [false, true] {
+        app.settings.dark = dark;
+        app.frame(&input_none(), &mut bmp, &f);
+        let theme = pdf_rust::ui::Theme::from_dark(dark);
+        let want = theme.scrollbar_track.0 & 0x00FF_FFFF;
+        // Inside the horizontal gutter, away from the centred thumb.
+        let bottom = bmp.get((content.x as u32) + 6, (content.bottom() as u32) - 6).0
+            & 0x00FF_FFFF;
+        // Inside the vertical gutter, below the top-aligned thumb.
+        let side = bmp.get((content.right() as u32) - 6, (content.bottom() as u32) - 60).0
+            & 0x00FF_FFFF;
+        // The corner belongs to the gutter too.
+        let corner = bmp.get((content.right() as u32) - 6, (content.bottom() as u32) - 6).0
+            & 0x00FF_FFFF;
+        assert_eq!(bottom, want, "the horizontal gutter uses the theme colour");
+        assert_eq!(side, want, "the vertical gutter uses the theme colour");
+        assert_eq!(corner, want, "the corner between them does too");
+        assert_ne!(want, 0x00FF_FFFF, "never the white of a page");
+        seen.push(want);
+    }
+    // The two themes really do paint different gutters.
+    assert_ne!(seen[0], seen[1], "light and dark gutters differ");
+    assert!(seen[1] >> 16 < 0x40, "the dark gutter is dark");
+    assert!(seen[0] >> 16 > 0xB0, "the light gutter is light");
+    app.settings.dark = false;
+}
+
+/// Clicking the track (not the thumb) must jump, and dragging from there must
+/// keep working: both scrollbars, both axes.
+#[test]
+fn clicking_a_scrollbar_track_jumps_there() {
+    if !common::pdfium_available() {
+        return;
+    }
+    let dir = TempDir::new("viewer-track-click");
+    let path = build_pdf(&dir, 8);
+    let mut app = App::new(Engine::start(), None, None);
+    app.window = Size::new(900.0, 700.0);
+    app.open_path(path, None);
+    let f = font();
+    let mut bmp = Bitmap::new(900, 700);
+    assert!(pump(&mut app, &mut bmp, &f, |app| {
+        app.active_doc().map(|d| d.is_ready()).unwrap_or(false)
+    }));
+    let content = app.content_rect();
+    app.active_doc_mut()
+        .unwrap()
+        .set_zoom(ZoomMode::Custom, 3.0, content.size());
+    app.frame(&input_none(), &mut bmp, &f);
+
+    // Horizontal: the thumb centre lands where the pointer pressed, so a click
+    // near the end of the track goes to the end of the page.
+    let y = content.bottom() - 7.0;
+    let click = |app: &mut App, bmp: &mut Bitmap, f: &Font, at: Point| {
+        let mut press = input_none();
+        press.mouse = at;
+        press.down = true;
+        press.pressed = true;
+        app.frame(&press, bmp, f);
+        let mut release = input_none();
+        release.mouse = at;
+        release.released = true;
+        app.frame(&release, bmp, f);
+    };
+    let start = content.x + 8.0;
+    let span = content.w - 24.0;
+    click(&mut app, &mut bmp, &f, Point::new(start + span * 0.95, y));
+    let doc = app.active_doc().unwrap();
+    let max = doc.layout.max_scroll_x();
+    assert!(max > 0.0);
+    assert!(
+        doc.scroll_x / max > 0.75,
+        "a click near the end jumps most of the way (ratio {:.2})",
+        doc.scroll_x / max
+    );
+    click(&mut app, &mut bmp, &f, Point::new(start + span, y));
+    assert!(
+        (app.active_doc().unwrap().scroll_x - max).abs() < 1.0,
+        "a click at the end reaches the right edge"
+    );
+    click(&mut app, &mut bmp, &f, Point::new(start, y));
+    assert!(
+        app.active_doc().unwrap().scroll_x.abs() < 1.0,
+        "a click at the start returns to the left edge"
+    );
+
+    // Vertical: the same on the other axis.
+    click(
+        &mut app,
+        &mut bmp,
+        &f,
+        Point::new(content.right() - 7.0, content.y + 8.0 + (content.h - 16.0) * 0.9),
+    );
+    let doc = app.active_doc().unwrap();
+    let max = doc.layout.max_scroll();
+    assert!(max > 0.0, "the document is taller than the view");
+    assert!(
+        doc.scroll / max > 0.6,
+        "the vertical track jumps too (ratio {:.2})",
+        doc.scroll / max
+    );
+}
+
 // ---------------------------------------------------------------- reported bugs
 
 fn click_at(app: &mut App, bmp: &mut Bitmap, f: &Font, at: Point) {

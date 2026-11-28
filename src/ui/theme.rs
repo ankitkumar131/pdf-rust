@@ -26,6 +26,10 @@ pub struct Theme {
     pub divider: Color,
     pub scrollbar: Color,
     pub scrollbar_hover: Color,
+    /// Background of the scrollbar gutters, so the bars sit on chrome instead of
+    /// on the page. Kept close to `viewer_bg` so it reads as the edge of the
+    /// reading area.
+    pub scrollbar_track: Color,
     pub page_border: Color,
     pub shadow: Color,
     pub selection: Color,
@@ -66,6 +70,7 @@ impl Theme {
             divider: Color::hex(0xE2E5EA),
             scrollbar: Color::rgba(0x40, 0x46, 0x50, 0x55),
             scrollbar_hover: Color::rgba(0x2C, 0x31, 0x38, 0x8C),
+            scrollbar_track: Color::hex(0xDFE3E8),
             page_border: Color::hex(0xCFD4DA),
             shadow: Color::rgba(0x20, 0x28, 0x33, 0x40),
             selection: Color::rgba(0x2F, 0x6F, 0xEB, 0x50),
@@ -106,6 +111,7 @@ impl Theme {
             divider: Color::hex(0x2A2F35),
             scrollbar: Color::rgba(0xC8, 0xD0, 0xDA, 0x33),
             scrollbar_hover: Color::rgba(0xC8, 0xD0, 0xDA, 0x66),
+            scrollbar_track: Color::hex(0x191C1F),
             page_border: Color::hex(0x2B3036),
             shadow: Color::rgba(0x00, 0x00, 0x00, 0x80),
             selection: Color::rgba(0x4C, 0x8D, 0xFF, 0x55),
@@ -161,6 +167,19 @@ mod tests {
         let d = Theme::dark();
         assert!(l.viewer_bg.r() > d.viewer_bg.r());
         assert!(!l.dark && d.dark);
+    }
+
+    #[test]
+    fn the_scrollbar_gutter_follows_the_theme() {
+        let l = Theme::light();
+        let d = Theme::dark();
+        assert_eq!(l.scrollbar_track.a(), 255);
+        assert_eq!(d.scrollbar_track.a(), 255);
+        // The gutter belongs to the reading area: light in the light theme, dark
+        // in the dark one, and never the white of a page.
+        assert!(l.scrollbar_track.r() > d.scrollbar_track.r());
+        assert!(d.scrollbar_track.r() < 0x40);
+        assert!(l.scrollbar_track.r() < 0xFF);
     }
 
     #[test]

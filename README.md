@@ -37,11 +37,12 @@ painted by the viewer itself with `pdf-rust --screenshot`; see
 
 ## Status
 
-**0.2.2** makes sure a zoomed page can actually be read: pages that are wider than
-the window now pan sideways with a horizontal scrollbar, Shift+wheel and tilt
-wheels, and the page cache sizes itself from the machine's memory instead of a
-figure in the settings dialog. See the
-[0.2.2 release notes](docs/release-0.2.2.md).
+**0.2.3** puts both scrollbars in themed gutters, so a zoomed page no longer shows
+a white band under the bars in the dark theme, and makes a click anywhere on a
+track jump there. It builds on 0.2.2, where pages wider than the window started
+panning sideways (scrollbar, Shift+wheel, tilt wheels) and the page cache began
+sizing itself from the machine's memory. See the
+[0.2.3 release notes](docs/release-0.2.3.md).
 
 Milestones 1–5 of the plan in [`DEVELOPMENT.md`](DEVELOPMENT.md) are implemented:
 architecture, PDFium rendering, navigation/zoom/rotation, SQLite-backed reading

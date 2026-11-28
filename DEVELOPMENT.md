@@ -43,7 +43,7 @@ warnings) and `--features win32-syntax-check` for the Windows shell.
 
 ## Verified so far
 
-* `cargo test` — 137 unit + 3 CLI + 10 PDF engine + 36 viewer tests (plus the
+* `cargo test` — 138 unit + 3 CLI + 10 PDF engine + 38 viewer tests (plus the
   fixture generators), all green, run in parallel against real PDFium 152.0.7934.
   Zero compiler warnings.
 * `cargo check --features win32-syntax-check` type-checks the Win32 shell and its
@@ -97,9 +97,12 @@ each one is verified today:
 | Windows installer and portable distribution work | built by CI, **not hand-tested** | `.github/workflows/release.yml` builds `pdf-rust-0.1.0-setup.exe` and `pdf-rust-0.1.0-win64.zip` on `windows-latest` and attaches them to the release; installation itself needs a Windows machine (see limitations) |
 | Linux package works | met (packages built and inspected; install not performed here) | `.deb` built with `dpkg-deb`, AppDir runs in place (`AppRun --selftest`) |
 | Recognised as a PDF reader by both systems | met on Linux, scripted on Windows | `application/pdf` MIME + desktop entry + AppStream; Windows ProgID + `OpenWithProgids` + `Applications` entry |
-| Critical features have automated or documented manual tests | met | 188 automated tests plus the manual matrix in `docs/testing.md` |
+| Critical features have automated or documented manual tests | met | 191 automated tests plus the manual matrix in `docs/testing.md` |
 | Source pushed to the configured remote | met | fast-forward pushes to `origin` after every milestone |
 
+* 0.2.3 round, each covered by tests: scrollbar gutters painted from the theme on
+  both axes (including the corner) and track clicks jumping on both axes
+  (`the_scrollbar_gutters_follow_the_theme`, `clicking_a_scrollbar_track_jumps_there`).
 * 0.2.2 round, each covered by tests: horizontal panning with a scrollbar
   (`a_zoomed_page_pans_sideways_with_a_horizontal_scrollbar`, three layout unit
   tests), the automatic memory budget (`the_cache_budget_follows_the_machine_by_default`,

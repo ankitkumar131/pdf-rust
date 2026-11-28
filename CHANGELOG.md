@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.3] — 2026-11-20
+
+The scrollbars now look and behave like chrome instead of floating over the page.
+See the [release notes](docs/release-0.2.3.md).
+
+### Fixed — both scrollbars
+- **The scrollbars sit in themed gutters.** The bars were painted straight over
+  the page, so in the dark theme a zoomed page showed a bright white band under
+  the horizontal bar and a white strip beside the vertical one. The reading area
+  now has a 12 px gutter on each edge that a bar needs, painted from the new
+  `theme.scrollbar_track` colour (light `#DFE3E8`, dark `#191C1F`) after the
+  pages, with the corner between the two bars filled as well.
+- **Pressing the track jumps.** Clicking anywhere on a scrollbar's track (not only
+  its thumb) moves the view to that point and drags from there — on both axes, and
+  in the sidebar lists too, since they use the same widget. Before, only the thumb
+  could be grabbed and the rest of the bar did nothing.
+- The bars' hit areas no longer reach 3 px into the page: they end at the gutter,
+  so a click next to a bar cannot jump the view by accident.
+- Thumb geometry is consistent between the axes: the horizontal bar stops at the
+  vertical gutter, and the vertical bar ends above the horizontal one, so the two
+  never overlap.
+
 ## [0.2.2] — 2026-11-20
 
 Scrolling and memory both stop asking questions: a zoomed page can be panned

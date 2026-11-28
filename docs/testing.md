@@ -15,10 +15,10 @@ cargo test --offline       # same, in a sandbox without crates.io access
 
 | Layer | Where | Count | What it proves |
 | --- | --- | --- | --- |
-| Unit tests | inline `#[cfg(test)]` in `src/` | 137 | geometry, hashing, PNG, font metrics and glyph fallback, layout, zoom anchoring, cache `trim_to`/`keep_only`, memory pressure bands, session encoding, open-document list, private temp files, print scaling |
+| Unit tests | inline `#[cfg(test)]` in `src/` | 138 | geometry, hashing, PNG, font metrics and glyph fallback, layout, zoom anchoring, theme palettes (including the scrollbar gutter), cache `trim_to`/`keep_only`, memory pressure bands, session encoding, open-document list, private temp files, print scaling |
 | CLI tests | `src/main.rs` | 3 | argument parsing, defaults, `--stats`/`--selftest` acceptance |
 | Engine tests | `tests/pdf_engine.rs` | 10 | real PDFs through the PDFium worker |
-| Viewer tests | `tests/viewer.rs` | 36 | headless `App` behaviour end to end, including sideways panning with a pixel check for the horizontal scrollbar, the automatic cache budget over nine open documents, session recovery and the password flow (typed into the real dialog, plus a pixel check that it is masked) |
+| Viewer tests | `tests/viewer.rs` | 38 | headless `App` behaviour end to end, including sideways panning with a pixel check for the horizontal scrollbar and its themed gutter, the automatic cache budget over nine open documents, session recovery and the password flow (typed into the real dialog, plus a pixel check that it is masked) |
 
 `gen_fixtures` is an extra test target containing only ignored tests: it writes
 the synthetic documents used for manual profiling (`cargo test --test
@@ -77,6 +77,10 @@ the first page is rendered, and returns the app. Tests then:
   Shift+wheel and a horizontal wheel pan by a step, that dragging the thumb
   reaches the right edge, and that zooming back out clears the offset
   (`a_zoomed_page_pans_sideways_with_a_horizontal_scrollbar`),
+* check that both scrollbar gutters, and the corner between them, are painted in
+  `theme.scrollbar_track` in both themes and never in page white
+  (`the_scrollbar_gutters_follow_the_theme`), and that pressing a track jumps to
+  that point on both axes (`clicking_a_scrollbar_track_jumps_there`),
 * paint frames and check pixels (for example that the page content region is not
   uniform, that the selection overlay changes the frame, that the toast appears
   and expires, and that a page scrolled halfway off the viewport leaves the two

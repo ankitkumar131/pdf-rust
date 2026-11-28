@@ -131,6 +131,17 @@ rectangle, which used to cost more than painting the page itself.
   reading area. `layout::build_layout` centres pages inside a `doc_w` column and
   only grants pan range (`max_scroll_x`) when that column is wider than the
   viewport, so a page that fits stays centred with no offset at all.
+
+### Scrollbars
+
+Both scrollbars are *overlay* bars: the reading area is laid out at full size and
+the bars live in 12 px gutters at its right and bottom edges. `chrome::paint_content`
+paints those gutters in `theme.scrollbar_track` **after** the pages, so the page is
+never visible underneath a bar — in the dark theme that used to leave a bright
+white band under the horizontal bar. `widgets::scrollbar` / `widgets::h_scrollbar`
+paint only the thumb; pressing anywhere on a track jumps the thumb centre to the
+pointer (and drags from there), hovering thickens it, and the wheel scrolls while
+the pointer is over the bar.
 * `layout`: the page rectangles for the current mode/zoom (recomputed only when
   geometry changes).
 * `cache`: byte-bounded LRU of `Arc<Bitmap>` keyed by `RenderKey`.

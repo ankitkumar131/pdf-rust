@@ -218,6 +218,11 @@ pub fn list_row(
 }
 
 /// Vertical scrollbar. Returns true when the offset changed this frame.
+///
+/// Only the thumb is painted: the gutter it lives in belongs to the surrounding
+/// chrome, which paints it in `theme.scrollbar_track`. Pressing anywhere on the
+/// track jumps the thumb centre to the pointer and drags from there; the wheel
+/// scrolls while hovering.
 pub fn scrollbar(
     ui: &mut Ui,
     id: Id,
@@ -245,8 +250,9 @@ pub fn scrollbar(
     let wide = Rect::new(track.x - 3.0, track.y, track.w + 6.0, track.h);
     let _ = ui.interact(id, wide, true);
     let hovered = ui.hovered(wide) || ui.state.dragging() == Some(id);
+    // Pressing anywhere on the track (not just the thumb) jumps the thumb
+    // centre to the pointer, and the same maths keeps working while dragging.
     if ui.state.dragging() == Some(id) {
-        // The thumb centre follows the pointer while dragging.
         let rel = ((ui.input.mouse.y - track.y - thumb_h * 0.5) / travel.max(1.0)).clamp(0.0, 1.0);
         let new_offset = rel * max_offset;
         if (new_offset - *offset).abs() > 0.01 {
@@ -267,8 +273,9 @@ pub fn scrollbar(
     changed
 }
 
-/// A horizontal scrollbar: identical in behaviour to [`scrollbar`], but it runs
-/// left to right and only appears when the content is wider than the viewport.
+/// A horizontal scrollbar: identical in behaviour to [`scrollbar`] (track clicks,
+/// drag, wheel), but it runs left to right and only appears when the content is
+/// wider than the viewport. Returns true when the offset changed this frame.
 pub fn h_scrollbar(
     ui: &mut Ui,
     id: Id,
@@ -292,7 +299,8 @@ pub fn h_scrollbar(
     let _ = ui.interact(id, wide, true);
     let hovered = ui.hovered(wide) || ui.state.dragging() == Some(id);
     if ui.state.dragging() == Some(id) {
-        // The thumb centre follows the pointer while dragging.
+        // The thumb centre follows the pointer: on press this is a track jump,
+        // afterwards it is the drag itself.
         let rel = ((ui.input.mouse.x - track.x - thumb_w * 0.5) / travel.max(1.0)).clamp(0.0, 1.0);
         let new_offset = rel * max_offset;
         if (new_offset - *offset).abs() > 0.01 {

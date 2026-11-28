@@ -936,18 +936,52 @@ fn paint_content(ui: &mut Ui, c: &mut Chrome) {
         }
     }
 
+    // Scrollbars live in their own gutters: the strips are painted first, in the
+    // theme's gutter colour, so the bars sit on chrome instead of on a white strip
+    // of paper. Without this a dark theme showed a bright band under the page.
+    let gutter = Metrics::SCROLLBAR_W + 2.0;
+    let needs_v = doc.layout.total_h > content.h + 0.5;
+    let needs_h = doc.layout.max_scroll_x() > 0.5;
+    if needs_v || needs_h {
+        let track = ui.theme.scrollbar_track;
+        if needs_v {
+            let h = content.h - 2.0 - if needs_h { gutter } else { 2.0 };
+            ui.bmp.fill_rect(
+                Rect::new(content.right() - gutter, content.y, gutter, h),
+                track,
+            );
+        }
+        if needs_h {
+            let w = content.w - 2.0 - if needs_v { gutter } else { 2.0 };
+            ui.bmp.fill_rect(
+                Rect::new(content.x, content.bottom() - gutter, w, gutter),
+                track,
+            );
+        }
+        if needs_v && needs_h {
+            ui.bmp.fill_rect(
+                Rect::new(
+                    content.right() - gutter,
+                    content.bottom() - gutter,
+                    gutter,
+                    gutter,
+                ),
+                track,
+            );
+        }
+    }
+
     // Horizontal scrollbar: only when the page is wider than the reading area,
     // i.e. when the user has zoomed in past the window width.
-    let max_x = doc.layout.max_scroll_x();
-    if max_x > 0.5 {
+    if needs_h {
         let mut scroll_x = doc.scroll_x;
         let changed = widgets::h_scrollbar(
             ui,
             id("page-scroll-x"),
             Rect::new(
                 content.x + 2.0,
-                content.bottom() - Metrics::SCROLLBAR_W - 2.0,
-                content.w - 4.0 - Metrics::SCROLLBAR_W,
+                content.bottom() - gutter,
+                content.w - 2.0 - if needs_v { gutter } else { 2.0 },
                 Metrics::SCROLLBAR_W,
             ),
             doc.layout.doc_w,
@@ -961,20 +995,14 @@ fn paint_content(ui: &mut Ui, c: &mut Chrome) {
 
     // Vertical scrollbar for the document.
     let mut scroll = doc.scroll;
-    let vertical_h = if max_x > 0.5 {
-        // Leave the corner to the horizontal bar so the two never overlap.
-        content.h - Metrics::SCROLLBAR_W - 4.0
-    } else {
-        content.h - 4.0
-    };
     let changed = widgets::scrollbar(
         ui,
         id("page-scroll"),
         Rect::new(
-            content.right() - Metrics::SCROLLBAR_W - 2.0,
+            content.right() - gutter,
             content.y + 2.0,
             Metrics::SCROLLBAR_W,
-            vertical_h,
+            content.h - 2.0 - if needs_h { gutter } else { 2.0 },
         ),
         doc.layout.total_h,
         content.h,
