@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.2.2] — 2026-11-20
+
+Scrolling and memory both stop asking questions: a zoomed page can be panned
+sideways, and the reader sizes its own cache instead of making the user pick a
+number. See the [release notes](docs/release-0.2.2.md).
+
+### Fixed — sideways scrolling
+- **A zoomed page can be scrolled left and right.** Pages used to be centred with
+  `x = max(0, (viewport - page) / 2)`, so once a page was wider than the window it
+  was clipped on both sides with no way to reach either edge, and no horizontal
+  scrollbar existed at all. `layout::build_layout` now takes a horizontal offset,
+  grants pan range only when the page really is wider than the reading area, and
+  keeps the page centred when it fits.
+- A **horizontal scrollbar** is painted along the bottom of the reading area when
+  there is something to pan to, and the vertical bar shortens so the two never
+  overlap. The thumb moves with the offset and can be dragged.
+- **Shift+wheel** pans, and so does a **tilt wheel or sideways touchpad swipe**
+  (`Input::wheel_x`, fed from X11 buttons 6/7 and `WM_MOUSEHWHEEL`). Shift+wheel
+  no longer scrolls the page vertically at the same time.
+- Zooming keeps the reader's place horizontally: the page grows around the middle
+  of the view instead of snapping to its left edge, and zooming back out clears
+  the offset.
+- Text selection, links and highlights stay aligned while panning, because hit
+  testing goes through `page_screen_rect` like the painter does.
+
+### Changed — memory looks after itself
+- **There is no memory figure to set any more.** The page cache starts at an
+  eighth of physical RAM (64 MiB – 1 GiB, read from `/proc/meminfo` or
+  `GlobalMemoryStatusEx`) and then adapts on its own: it grows while the cache is
+  more than 60 % full so opening another document does not evict the warm pages of
+  the last one, and gives idle memory back when the cache falls below a quarter.
+  Under `critical` pressure it shrinks by a quarter at a time rather than letting
+  the process reach swap.
+- **Settings → Memory** is now a read-out ("automatic, N MB in use of up to M MB
+  across K documents"). The budget buttons are gone.
+- Nothing caps the number of open documents. Background documents share a quarter
+  of the budget between them (512 KiB – 3 MiB each), so a hundred tabs cost
+  megabytes, not gigabytes, and every one of them still re-renders when it comes
+  back.
+- Upgrading from 0.2.0/0.2.1 becomes automatic: those versions always stored the
+  fixed figure they used, so `cache.mb` is only honoured when the database also
+  says it was chosen on purpose (`cache.auto = 0`).
+
 ## [0.2.1] — 2026-11-20
 
 Fixes password-protected documents, which could not be opened at all in 0.2.0.

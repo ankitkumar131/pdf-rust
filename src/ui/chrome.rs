@@ -9,7 +9,7 @@ use crate::app::dialogs::{Dialogs, ErrorDialog, FileDialog, GotoDialog, Password
 use crate::app::docview::{DocState, DocView, RotationScope};
 use crate::app::{
     Action, DialogKind, MemoryPressure, MemoryStats, PerfStats, Regions, Settings, SidebarState,
-    SidebarTab, Toast, ToastLevel, CACHE_BUDGET_DEFAULT, CACHE_BUDGET_MAX, CACHE_BUDGET_MIN,
+    SidebarTab, Toast, ToastLevel,
 };
 use crate::db::{DocumentRow, ReadingMode, ZoomMode};
 use crate::geom::{Point, Rect, Size};
@@ -1595,14 +1595,6 @@ fn paint_password_dialog(ui: &mut Ui, d: &mut Dialogs, window: Rect, out: &mut V
     }
 }
 
-/// Page-cache budgets offered in the settings dialog (MiB).
-fn budget_choices() -> [usize; 4] {
-    let min_mb = CACHE_BUDGET_MIN / (1024 * 1024);
-    let max_mb = CACHE_BUDGET_MAX / (1024 * 1024);
-    let default_mb = CACHE_BUDGET_DEFAULT / (1024 * 1024);
-    [min_mb, default_mb, 384.min(max_mb), 768.min(max_mb)]
-}
-
 /// Outer size of the Settings dialog.
 pub const SETTINGS_DIALOG_SIZE: (f32, f32) = (560.0, 520.0);
 
@@ -1618,7 +1610,9 @@ pub struct SettingsLayout {
     pub smooth: Rect,
     pub policies: [Rect; 3],
     pub memory_label: Rect,
-    pub budget_buttons: [Rect; 4],
+    /// Where the automatic memory read-out is drawn (there is nothing to click:
+    /// the cache sizes itself from the machine's memory).
+    pub memory_line: Rect,
     pub restore: Rect,
     pub highlight_label: Rect,
     pub colors: [Rect; 5],
@@ -1639,18 +1633,12 @@ pub fn settings_layout(window: Rect) -> SettingsLayout {
         *r = Rect::new(inner.x, y, inner.w, 26.0);
         y += 30.0;
     }
-    // MEMORY
+    // MEMORY (read-only: the budget follows the machine)
     y += 8.0;
     let memory_label = Rect::new(inner.x, y, inner.w, 16.0);
-    y += 44.0;
-    let budgets = budget_choices();
-    let gap = 8.0;
-    let btn_w = (inner.w - gap * (budgets.len() - 1) as f32) / budgets.len() as f32;
-    let mut budget_buttons = [Rect::ZERO; 4];
-    for (i, r) in budget_buttons.iter_mut().enumerate() {
-        *r = Rect::new(inner.x + i as f32 * (btn_w + gap), y, btn_w, 26.0);
-    }
-    y += 34.0;
+    y += 22.0;
+    let memory_line = Rect::new(inner.x, y, inner.w, 34.0);
+    y += 42.0;
     let restore = Rect::new(inner.x, y, inner.w, 26.0);
     // HIGHLIGHT COLOUR
     y += 32.0;
@@ -1669,7 +1657,7 @@ pub fn settings_layout(window: Rect) -> SettingsLayout {
         smooth,
         policies,
         memory_label,
-        budget_buttons,
+        memory_line,
         restore,
         highlight_label,
         colors,
@@ -1721,19 +1709,30 @@ fn paint_settings_dialog(ui: &mut Ui, d: &mut Dialogs, ctx: &DialogCtx, window: 
         }
     }
     widgets::section_label(ui, l.memory_label, "MEMORY");
-    ui.font.draw_text(
-        ui.bmp,
-        inner.x,
-        l.memory_label.y + 34.0,
-        Metrics::SMALL_TEXT_SIZE,
-        ui.theme.text_muted,
-        "Shared page-cache budget for every open document:",
+    // Nothing to configure: the page cache is sized from the machine's memory and
+    // follows the workload, so the reader can open as many documents as it likes.
+    let budget_mb = ctx.memory.budget as f32 / (1024.0 * 1024.0);
+    let used_mb = ctx.memory.used as f32 / (1024.0 * 1024.0);
+    let first = "Automatic: the page cache is sized from this machine.".to_string();
+    let second = format!(
+        "{:.0} MB in use of up to {budget_mb:.0} MB, {} document{} open.",
+        used_mb,
+        ctx.docs.len(),
+        if ctx.docs.len() == 1 { "" } else { "s" }
     );
-    for (i, mb) in budget_choices().iter().enumerate() {
-        let selected = ctx.settings.cache_mb == *mb;
-        if widgets::button(ui, id(&format!("set-cache-{}", mb)), l.budget_buttons[i], &format!("{} MB", mb), true, selected) {
-            out.push(Action::SetCacheBudget(*mb));
-        }
+    for (row, text) in [first, second].into_iter().enumerate() {
+        let text = ui
+            .font
+            .ellipsize(&text, Metrics::SMALL_TEXT_SIZE, l.memory_line.w)
+            .into_owned();
+        ui.font.draw_text(
+            ui.bmp,
+            l.memory_line.x,
+            l.memory_line.y + 12.0 + row as f32 * 16.0,
+            Metrics::SMALL_TEXT_SIZE,
+            ui.theme.text_muted,
+            &text,
+        );
     }
     if widgets::checkbox(
         ui,

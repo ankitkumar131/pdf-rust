@@ -15,10 +15,10 @@ cargo test --offline       # same, in a sandbox without crates.io access
 
 | Layer | Where | Count | What it proves |
 | --- | --- | --- | --- |
-| Unit tests | inline `#[cfg(test)]` in `src/` | 131 | geometry, hashing, PNG, font metrics and glyph fallback, layout, zoom anchoring, cache `trim_to`/`keep_only`, memory pressure bands, session encoding, open-document list, private temp files, print scaling |
+| Unit tests | inline `#[cfg(test)]` in `src/` | 137 | geometry, hashing, PNG, font metrics and glyph fallback, layout, zoom anchoring, cache `trim_to`/`keep_only`, memory pressure bands, session encoding, open-document list, private temp files, print scaling |
 | CLI tests | `src/main.rs` | 3 | argument parsing, defaults, `--stats`/`--selftest` acceptance |
 | Engine tests | `tests/pdf_engine.rs` | 10 | real PDFs through the PDFium worker |
-| Viewer tests | `tests/viewer.rs` | 34 | headless `App` behaviour end to end, including the shared cache budget, session recovery and the password flow (typed into the real dialog, plus a pixel check that it is masked) |
+| Viewer tests | `tests/viewer.rs` | 36 | headless `App` behaviour end to end, including sideways panning with a pixel check for the horizontal scrollbar, the automatic cache budget over nine open documents, session recovery and the password flow (typed into the real dialog, plus a pixel check that it is masked) |
 
 `gen_fixtures` is an extra test target containing only ignored tests: it writes
 the synthetic documents used for manual profiling (`cargo test --test
@@ -66,10 +66,17 @@ the first page is rendered, and returns the app. Tests then:
   (`smooth_scrolling_eases_towards_the_target`),
 * open several documents into tabs, switch between them and check that each keeps
   its own page (`tabs_and_single_page_mode`),
-* read 30 pages at 150 % zoom with the cache pinned to 8 MB and assert the budget
-  holds, old pages are evicted and the visible page is never dropped
-  (`extended_reading_keeps_the_cache_bounded`) — the memory-usage check the
-  specification asks for,
+* read 30 pages at 150 % zoom with the app-wide budget pinned to its minimum and
+  assert the budget holds, old pages are evicted and the visible page is never
+  dropped (`extended_reading_keeps_the_cache_bounded`) — the memory-usage check
+  the specification asks for,
+* open nine documents, read each of them in turn and assert the shared cache never
+  exceeds its budget and that an evicted document renders again when it returns
+  (`the_reader_opens_as_many_documents_as_it_is_given`),
+* zoom past the window width and assert the horizontal scrollbar is painted, that
+  Shift+wheel and a horizontal wheel pan by a step, that dragging the thumb
+  reaches the right edge, and that zooming back out clears the offset
+  (`a_zoomed_page_pans_sideways_with_a_horizontal_scrollbar`),
 * paint frames and check pixels (for example that the page content region is not
   uniform, that the selection overlay changes the frame, that the toast appears
   and expires, and that a page scrolled halfway off the viewport leaves the two

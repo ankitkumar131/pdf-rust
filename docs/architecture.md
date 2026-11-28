@@ -127,6 +127,10 @@ rectangle, which used to cost more than painting the page itself.
   flight, where it is heading (`App::tick` eases towards it with a 60 ms time
   constant; jumps and page changes cancel it).
 * `info`: page count, page sizes and intrinsic rotations, metadata, page labels.
+* `scroll_x`: horizontal offset, non-zero only when the page is wider than the
+  reading area. `layout::build_layout` centres pages inside a `doc_w` column and
+  only grants pan range (`max_scroll_x`) when that column is wider than the
+  viewport, so a page that fits stays centred with no offset at all.
 * `layout`: the page rectangles for the current mode/zoom (recomputed only when
   geometry changes).
 * `cache`: byte-bounded LRU of `Arc<Bitmap>` keyed by `RenderKey`.
@@ -142,8 +146,35 @@ stored once and stay correct at any zoom or rotation.
 
 ## Memory management
 
-One budget, every document. `App::cache_budget` (default 192 MiB, settable from
-64 MiB to 2 GiB, persisted as `cache.mb`) is the *only* page-cache limit;
+There is no memory figure to set, and no limit on how many documents can be
+open. The page cache sizes itself the way a desktop PDF application does.
+
+**Where the budget comes from.** `auto_cache_budget(physical)` returns an eighth
+of the machine's RAM, clamped to 64 MiB – 1 GiB; `util::stats::physical_memory_bytes`
+reads `/proc/meminfo` on Linux and `GlobalMemoryStatusEx` on Windows (4 GiB is
+assumed elsewhere). `Settings::cache_mb` defaults to `0`, meaning exactly that.
+An explicit figure is still honoured if one was written into the settings table
+(`cache.mb` plus `cache.auto = 0`), but nothing in the UI offers one any more, and
+a database written by an older version — which always stored the number it used —
+is migrated to automatic on first start.
+
+**How it adapts.** `App::adapt_cache_budget` (called from `tick`, before
+`enforce_cache_budget`) moves `App::cache_budget` inside the ceiling the machine
+allows:
+
+```
+pressure = MemoryPressure::from_usage(used, budget)
+critical  -> budget = 3/4 budget            (evict rather than swap)
+elevated  -> hold                            (enforce trims)
+ok + >60% used -> budget = min(used * 1.25, ceiling)   (room for the next document)
+ok + <25% used -> budget = max(3/4 budget, ceiling/2)  (hand idle memory back)
+```
+
+An explicit budget disables the adaptation entirely. Because the budget grows
+with the workload, opening a tenth document does not evict the ninth: the cache
+makes room until it reaches the ceiling, and only then starts evicting.
+
+**Who gets evicted.** `App::cache_budget` is the *only* page-cache limit;
 `DocView::cache` gets the whole budget so a single document can use all of it
 when nothing else is open, and `App::enforce_cache_budget` (called from `tick`)
 keeps the **sum** inside it:
@@ -151,7 +182,8 @@ keeps the **sum** inside it:
 ```
 total = Σ doc.cache.memory_bytes()
 if total > budget:
-    for each background doc: cache.trim_to(INACTIVE_DOC_CACHE_BYTES, [its page])
+    per_background = clamp(budget / 4 / (n-1), 512 KiB, 3 MiB)
+    for each background doc: cache.trim_to(per_background, [its page])
     if still over: active cache.trim_to(budget - others, visible pages + current)
     if still over: drop background thumbnails
 ```
@@ -252,6 +284,7 @@ The engine boundary is treated as hostile input:
 * A panel clip is always narrower than or equal to the surface: painting is
   bounded by `Regions`, and the shells blit at most the client area.
 * The sum of every document's page cache stays within `App::cache_budget`, and the
-  visible page is never evicted to make room.
+  visible page is never evicted to make room. The budget itself follows the
+  machine and the workload: nothing is left for the user to size.
 * Text is measured through the same fallback path it is drawn with, so a missing
   glyph can never shift the layout of the rest of the line.

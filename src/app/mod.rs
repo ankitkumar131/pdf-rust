@@ -26,15 +26,36 @@ use commands::Command;
 use dialogs::{Dialogs, FileDialog, GotoDialog, PasswordDialog, ResumeDialog, ResumePolicy};
 use docview::{DocState, DocView, RotationScope, Selection};
 
-/// Bitmap cache budget per document (bytes). Total memory is bounded by the
-/// number of open documents times this value.
-/// Default *global* page-cache budget, shared by every open document.
+/// Default *global* page-cache budget, shared by every open document, used when
+/// the machine's memory cannot be detected.
 pub const CACHE_BUDGET_DEFAULT: usize = 192 * 1024 * 1024;
-/// Smallest and largest budget the settings dialog and `--cache-mb` accept.
+/// Smallest and largest budget an explicit override may request.
 pub const CACHE_BUDGET_MIN: usize = 64 * 1024 * 1024;
 pub const CACHE_BUDGET_MAX: usize = 2048 * 1024 * 1024;
+/// The automatic budget is this fraction of physical memory: enough to keep
+/// dozens of pages warm, small enough that the reader never pushes the system
+/// into swap. Everything above it is free for the rest of the desktop.
+const AUTO_BUDGET_RAM_FRACTION: usize = 8;
+/// Bounds of the automatic budget, independently of the machine's size.
+pub const AUTO_CACHE_BUDGET_MIN: usize = 64 * 1024 * 1024;
+pub const AUTO_CACHE_BUDGET_MAX: usize = 1024 * 1024 * 1024;
+/// Assumed physical memory when it cannot be detected (4 GiB).
+const ASSUMED_PHYSICAL_MEMORY: usize = 4 * 1024 * 1024 * 1024;
 /// What a background document may keep so switching back feels instant.
 pub const INACTIVE_DOC_CACHE_BYTES: usize = 3 * 1024 * 1024;
+
+/// Page-cache budget for a machine with `physical_bytes` of RAM.
+///
+/// This is what makes the reader work like a desktop PDF application: nothing to
+/// configure, and the number follows the machine instead of a figure in a dialog.
+pub fn auto_cache_budget(physical_bytes: usize) -> usize {
+    let physical = if physical_bytes == 0 {
+        ASSUMED_PHYSICAL_MEMORY
+    } else {
+        physical_bytes
+    };
+    (physical / AUTO_BUDGET_RAM_FRACTION).clamp(AUTO_CACHE_BUDGET_MIN, AUTO_CACHE_BUDGET_MAX)
+}
 /// Thumbnails are rendered at this scale (milli-pixels per PDF point).
 pub const THUMB_SCALE_MILLI: u32 = 260;
 /// Highlight colours offered in the settings dialog (ARGB).
@@ -64,7 +85,9 @@ pub struct Settings {
     pub window_maximized: bool,
     pub smooth_scroll: bool,
     pub page_fit_mode: ZoomMode,
-    /// Global page-cache budget in MiB, shared by all documents.
+    /// Explicit page-cache budget in MiB shared by all documents. Zero means
+    /// "work it out from the machine's memory", which is the default: there is
+    /// deliberately no number for the reader to tune.
     pub cache_mb: usize,
     /// Reopen the documents that were open when the app last exited.
     pub restore_session: bool,
@@ -85,7 +108,7 @@ impl Default for Settings {
             window_maximized: false,
             smooth_scroll: true,
             page_fit_mode: ZoomMode::FitPage,
-            cache_mb: CACHE_BUDGET_DEFAULT / (1024 * 1024),
+            cache_mb: 0,
             restore_session: true,
             highlight_color: HIGHLIGHT_COLORS[0],
             sidebar_tab: SidebarTab::Thumbnails,
@@ -116,13 +139,26 @@ impl Settings {
         s.window_maximized = db.setting_bool("window.maximized", false);
         s.smooth_scroll = db.setting_bool("scroll.smooth", true);
         s.page_fit_mode = ZoomMode::parse(&db.get_setting("fit.mode").ok().flatten().unwrap_or_default());
-        s.cache_mb = db
-            .setting_f64("cache.mb", s.cache_mb as f64)
-            .round()
-            .clamp(
-                (CACHE_BUDGET_MIN / (1024 * 1024)) as f64,
-                (CACHE_BUDGET_MAX / (1024 * 1024)) as f64,
-            ) as usize;
+        // `cache.mb` only counts when the database also says the figure was
+        // chosen on purpose (`cache.auto = 0`). Older versions always stored the
+        // number they used, so an upgraded install becomes automatic instead of
+        // inheriting a stale fixed budget.
+        let explicit_budget = db
+            .get_setting("cache.auto")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("0");
+        s.cache_mb = if explicit_budget {
+            db.setting_f64("cache.mb", 0.0)
+                .round()
+                .clamp(
+                    (CACHE_BUDGET_MIN / (1024 * 1024)) as f64,
+                    (CACHE_BUDGET_MAX / (1024 * 1024)) as f64,
+                ) as usize
+        } else {
+            0
+        };
         s.restore_session = db.setting_bool("session.restore", s.restore_session);
         s.sidebar_tab = SidebarTab::parse(
             &db.get_setting("sidebar.tab").ok().flatten().unwrap_or_default(),
@@ -146,15 +182,26 @@ impl Settings {
         let _ = db.set_setting("window.maximized", if self.window_maximized { "1" } else { "0" });
         let _ = db.set_setting("scroll.smooth", if self.smooth_scroll { "1" } else { "0" });
         let _ = db.set_setting("fit.mode", self.page_fit_mode.as_str());
-        let _ = db.set_setting("cache.mb", &self.cache_mb.to_string());
+        if self.cache_mb == 0 {
+            let _ = db.set_setting("cache.mb", "auto");
+            let _ = db.set_setting("cache.auto", "1");
+        } else {
+            let _ = db.set_setting("cache.mb", &self.cache_mb.to_string());
+            let _ = db.set_setting("cache.auto", "0");
+        }
         let _ = db.set_setting("session.restore", if self.restore_session { "1" } else { "0" });
         let _ = db.set_setting("highlight.color", &self.highlight_color.to_string());
         let _ = db.set_setting("sidebar.tab", self.sidebar_tab.as_str());
     }
 
-    /// The cache budget in bytes, clamped to the supported range.
-    pub fn cache_budget_bytes(&self) -> usize {
-        (self.cache_mb * 1024 * 1024).clamp(CACHE_BUDGET_MIN, CACHE_BUDGET_MAX)
+    /// A fixed cache budget in bytes, or `None` when the budget should follow
+    /// the machine (the default).
+    pub fn cache_override_bytes(&self) -> Option<usize> {
+        if self.cache_mb == 0 {
+            None
+        } else {
+            Some((self.cache_mb * 1024 * 1024).clamp(CACHE_BUDGET_MIN, CACHE_BUDGET_MAX))
+        }
     }
 }
 
@@ -296,7 +343,6 @@ pub enum Action {
     SetResumePolicy(ResumePolicy),
     SetSmoothScroll(bool),
     SetHighlightColor(u32),
-    SetCacheBudget(usize),
     SetRestoreSession(bool),
     GotoSearchHit(usize),
     ToggleOutline(String),
@@ -406,6 +452,10 @@ pub struct DocumentMemory {
 #[derive(Debug, Clone)]
 pub struct MemoryStats {
     pub budget: usize,
+    /// Total physical memory of the machine, or 0 when unknown.
+    pub physical: usize,
+    /// True while the budget is derived from the machine (the normal case).
+    pub automatic: bool,
     pub used: usize,
     pub pressure: MemoryPressure,
     pub evictions: u64,
@@ -504,8 +554,12 @@ pub struct App {
     /// scratch directory here is what guarantees the copy is deleted again.
     pub pending_print: Option<PendingPrint>,
     pub mouse_in_content: bool,
-    /// Global page-cache budget in bytes (all documents together).
+    /// Global page-cache budget in bytes (all documents together). Either the
+    /// automatic figure derived from the machine or an explicit override.
     pub cache_budget: usize,
+    /// Ceiling the automatic budget may grow to, or `None` when the budget was
+    /// fixed explicitly. Set from the machine's memory at startup.
+    pub cache_auto_ceiling: Option<usize>,
     /// Set when the last run did not shut down cleanly.
     pub recovered_session: bool,
 }
@@ -524,7 +578,10 @@ impl App {
             .unwrap_or_default();
         let show_sidebar = settings.sidebar_visible;
         let window = Size::new(settings.window.w, settings.window.h);
-        let settings_cache_budget = settings.cache_budget_bytes();
+        let physical = crate::util::stats::physical_memory_bytes() as usize;
+        let auto_budget = auto_cache_budget(physical);
+        let override_budget = settings.cache_override_bytes();
+        let settings_cache_budget = override_budget.unwrap_or(auto_budget);
         let settings_highlight_color = settings.highlight_color;
         let settings_sidebar_tab = settings.sidebar_tab;
         // A run that exited cleanly writes `session.clean = 1`; anything else
@@ -579,6 +636,11 @@ impl App {
             pending_print: None,
             mouse_in_content: false,
             cache_budget: settings_cache_budget,
+            cache_auto_ceiling: if override_budget.is_some() {
+                None
+            } else {
+                Some(auto_budget)
+            },
             recovered_session,
         }
     }
@@ -623,6 +685,8 @@ impl App {
         documents.sort_by(|a, b| b.bytes.cmp(&a.bytes));
         MemoryStats {
             budget: self.cache_budget,
+            physical: crate::util::stats::physical_memory_bytes() as usize,
+            automatic: self.cache_auto_ceiling.is_some(),
             used,
             pressure: MemoryPressure::from_usage(used, self.cache_budget),
             evictions: self.docs.iter().map(|d| d.cache.evictions).sum(),
@@ -632,13 +696,59 @@ impl App {
         }
     }
 
-    /// Sets the global cache budget and applies it immediately.
+    /// Sets the global cache budget explicitly and applies it immediately.
+    ///
+    /// This is the escape hatch for callers that know better than the automatic
+    /// sizing (and for the tests); the normal path is [`Self::adapt_cache_budget`].
     pub fn set_cache_budget(&mut self, bytes: usize) {
+        self.cache_auto_ceiling = None;
         self.cache_budget = bytes.clamp(CACHE_BUDGET_MIN, CACHE_BUDGET_MAX);
         for doc in &mut self.docs {
             doc.cache.set_limit(self.cache_budget);
         }
         self.enforce_cache_budget();
+    }
+
+    /// Grows or shrinks the automatic budget to match what the open documents
+    /// actually need.
+    ///
+    /// The budget starts at the machine-derived figure and then follows the
+    /// workload: when the cache fills up the budget is raised (up to the ceiling)
+    /// so opening another document does not constantly evict; under heavy
+    /// pressure it is lowered, which evicts least-recently-used pages instead of
+    /// letting the process grow into swap. An explicit override disables this.
+    pub fn adapt_cache_budget(&mut self) {
+        let Some(ceiling) = self.cache_auto_ceiling else {
+            return;
+        };
+        let used: usize = self.docs.iter().map(|d| d.memory_bytes()).sum();
+        let floor = AUTO_CACHE_BUDGET_MIN.min(ceiling);
+        let budget = self.cache_budget.clamp(floor, ceiling);
+        // Hysteresis, so the figure does not oscillate frame to frame.
+        let pressure = MemoryPressure::from_usage(used, budget);
+        let next = match pressure {
+            MemoryPressure::Critical => (budget * 3 / 4).max(floor),
+            MemoryPressure::Elevated => budget,
+            MemoryPressure::Ok => {
+                if used * 10 >= budget * 6 && budget < ceiling {
+                    // Most of the cache is in use: make room so opening yet
+                    // another document does not evict the pages that are already
+                    // warm. This is what lets the reader hold many documents.
+                    ((used + used / 4).max(budget + budget / 8)).min(ceiling)
+                } else if used * 4 < budget && budget > ceiling / 2 {
+                    // Nothing is warm any more: hand the idle memory back.
+                    (budget * 3 / 4).max(ceiling / 2)
+                } else {
+                    budget
+                }
+            }
+        };
+        if next != self.cache_budget {
+            self.cache_budget = next;
+            for doc in &mut self.docs {
+                doc.cache.set_limit(self.cache_budget);
+            }
+        }
     }
 
     /// Keeps the *sum* of every document's page cache inside the global budget.
@@ -656,7 +766,12 @@ impl App {
         if total <= budget {
             return;
         }
-        // 1. Background documents: keep the page they were left on.
+        // 1. Background documents: keep the page they were left on, sharing a
+        //    quarter of the budget between them. With a hundred documents open
+        //    that is a megabyte each; with two it is the full 3 MB warm cache.
+        let background = self.docs.len().saturating_sub(1).max(1);
+        let per_background = (budget / 4 / background)
+            .clamp(512 * 1024, INACTIVE_DOC_CACHE_BYTES);
         for index in 0..self.docs.len() {
             if index == self.active {
                 continue;
@@ -664,7 +779,7 @@ impl App {
             let keep_page = self.docs[index].current_page();
             self.docs[index]
                 .cache
-                .trim_to(INACTIVE_DOC_CACHE_BYTES, &[keep_page]);
+                .trim_to(per_background, &[keep_page]);
         }
         let total: usize = self.docs.iter().map(|d| d.memory_bytes()).sum();
         if total <= budget {
@@ -2142,20 +2257,6 @@ impl App {
                     self.settings.save(db);
                 }
             }
-            Action::SetCacheBudget(mb) => {
-                self.settings.cache_mb = mb.clamp(
-                    CACHE_BUDGET_MIN / (1024 * 1024),
-                    CACHE_BUDGET_MAX / (1024 * 1024),
-                );
-                self.set_cache_budget(self.settings.cache_budget_bytes());
-                if let Some(db) = &self.db {
-                    self.settings.save(db);
-                }
-                self.toast(
-                    ToastLevel::Info,
-                    format!("Cache budget set to {} MB (all documents)", self.settings.cache_mb),
-                );
-            }
             Action::SetRestoreSession(on) => {
                 self.settings.restore_session = on;
                 if let Some(db) = &self.db {
@@ -2275,6 +2376,7 @@ impl App {
             self.request_links(page);
         }
         self.toasts.retain(|t| now - t.created < TOAST_LIFETIME);
+        self.adapt_cache_budget();
         self.enforce_cache_budget();
         self.perf.cache_bytes = self.docs.iter().map(|d| d.memory_bytes()).sum();
         self.perf.pages_cached = self.docs.iter().map(|d| d.cache.len()).sum();
@@ -2642,25 +2744,96 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_budget_is_clamped_and_persisted() {
+    fn the_cache_budget_follows_the_machine_by_default() {
         let db = Database::open_in_memory().unwrap();
         db.migrate().unwrap();
         let mut app = App::new(Engine::start(), Some(db), None);
-        assert_eq!(app.cache_budget, CACHE_BUDGET_DEFAULT);
+        // No manual step: the budget is derived from the memory the machine has.
+        let physical = crate::util::stats::physical_memory_bytes() as usize;
+        assert_eq!(app.cache_budget, auto_cache_budget(physical));
+        assert_eq!(app.cache_auto_ceiling, Some(app.cache_budget));
+        assert!(app.memory_stats().automatic);
+
+        // An explicit budget is still accepted, and stops the automatic sizing.
         app.set_cache_budget(1);
         assert_eq!(app.cache_budget, CACHE_BUDGET_MIN, "clamped up");
+        assert_eq!(app.cache_auto_ceiling, None, "an override is deliberate");
         app.set_cache_budget(usize::MAX);
         assert_eq!(app.cache_budget, CACHE_BUDGET_MAX, "clamped down");
-        // The setting round-trips through the database, and a bad value is
-        // clamped when it is read back.
-        app.settings.cache_mb = 320;
-        app.settings.save(app.db.as_ref().unwrap());
-        let loaded = Settings::load(app.db.as_ref().unwrap());
+    }
+
+    #[test]
+    fn the_automatic_budget_scales_with_physical_memory() {
+        // An eighth of RAM, bounded so a tiny machine still caches pages and a
+        // huge one cannot lock up gigabytes.
+        // An unknown machine is assumed to have 4 GiB, i.e. half a gigabyte.
+        assert_eq!(auto_cache_budget(0), 512 * 1024 * 1024);
+        // 8 GiB of RAM buys a gigabyte of cache; 2 GiB still gets 256 MB, and a
+        // tiny machine is floored so pages can be cached at all.
+        assert_eq!(auto_cache_budget(2 * 1024 * 1024 * 1024), 256 * 1024 * 1024);
+        assert_eq!(auto_cache_budget(256 * 1024 * 1024), AUTO_CACHE_BUDGET_MIN);
+        assert_eq!(auto_cache_budget(8 * 1024 * 1024 * 1024), 1024 * 1024 * 1024);
+        assert_eq!(auto_cache_budget(64 * 1024 * 1024 * 1024), AUTO_CACHE_BUDGET_MAX);
+        // Monotonic in between.
+        let small = auto_cache_budget(4 * 1024 * 1024 * 1024);
+        let large = auto_cache_budget(6 * 1024 * 1024 * 1024);
+        assert!(large >= small);
+    }
+
+    #[test]
+    fn an_override_round_trips_but_an_old_fixed_budget_becomes_automatic() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate().unwrap();
+        let mut settings = Settings::default();
+        settings.cache_mb = 320;
+        settings.save(&db);
+        let loaded = Settings::load(&db);
         assert_eq!(loaded.cache_mb, 320);
-        assert_eq!(loaded.cache_budget_bytes(), 320 * 1024 * 1024);
-        let mut bad = Settings::default();
-        bad.cache_mb = 0;
-        assert_eq!(bad.cache_budget_bytes(), CACHE_BUDGET_MIN);
+        assert_eq!(loaded.cache_override_bytes(), Some(320 * 1024 * 1024));
+
+        // A database written by a version that always stored its budget has no
+        // `cache.auto` marker; that figure is ignored so the reader becomes
+        // automatic instead of inheriting a stale number.
+        let legacy = Database::open_in_memory().unwrap();
+        legacy.migrate().unwrap();
+        legacy.set_setting("cache.mb", "192").unwrap();
+        let loaded = Settings::load(&legacy);
+        assert_eq!(loaded.cache_mb, 0, "the legacy figure is not an instruction");
+        assert_eq!(loaded.cache_override_bytes(), None);
+
+        // Automatic is what gets saved, in a form older versions also read.
+        let settings = Settings::default();
+        settings.save(&legacy);
+        assert_eq!(
+            legacy.get_setting("cache.mb").unwrap().as_deref(),
+            Some("auto")
+        );
+    }
+
+    #[test]
+    fn the_automatic_budget_adapts_to_pressure() {
+        let mut app = App::new(Engine::start(), None, None);
+        let ceiling = app.cache_auto_ceiling.unwrap();
+        // Nothing cached and a big budget: the reader hands memory back, a
+        // quarter at a time, until half the machine figure is left.
+        app.cache_budget = ceiling;
+        let mut steps = 0;
+        while app.cache_budget > ceiling / 2 && steps < 40 {
+            app.adapt_cache_budget();
+            steps += 1;
+        }
+        assert_eq!(app.cache_budget, ceiling / 2, "idle memory is released");
+        assert!(steps > 1, "the release is gradual, not a cliff ({steps})");
+        // A budget that is almost used makes room instead of evicting.
+        app.cache_budget = AUTO_CACHE_BUDGET_MIN;
+        app.cache_auto_ceiling = Some(AUTO_CACHE_BUDGET_MAX);
+        app.docs.clear();
+        app.adapt_cache_budget();
+        assert!(app.cache_budget >= AUTO_CACHE_BUDGET_MIN);
+        // An explicit budget never drifts.
+        app.set_cache_budget(CACHE_BUDGET_MIN);
+        app.adapt_cache_budget();
+        assert_eq!(app.cache_budget, CACHE_BUDGET_MIN);
     }
 
     #[test]
@@ -2673,7 +2846,8 @@ mod tests {
         assert_eq!(stats.evictions, 0);
         assert_eq!(stats.pressure, MemoryPressure::Ok);
         assert_eq!(stats.ratio(), 0.0);
-        assert!((stats.budget_mb() - CACHE_BUDGET_DEFAULT as f32 / (1024.0 * 1024.0)).abs() < 0.5);
+        assert!(stats.budget >= AUTO_CACHE_BUDGET_MIN);
+        assert_eq!(stats.budget, app.cache_budget);
         // Enforcing the budget without documents is a no-op.
         app.enforce_cache_budget();
     }

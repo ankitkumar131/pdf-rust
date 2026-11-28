@@ -623,7 +623,10 @@ fn extended_reading_keeps_the_cache_bounded() {
         let doc = app.active_doc_mut().unwrap();
         doc.set_zoom(ZoomMode::Custom, 1.5, viewport);
     }
-    app.active_doc_mut().unwrap().cache.set_limit(8 * 1024 * 1024);
+    // Pinning the app-wide budget is the only way to bound the cache: there is
+    // no per-document figure to set.
+    app.set_cache_budget(pdf_rust::app::CACHE_BUDGET_MIN);
+    let budget = app.cache_budget;
 
     let mut rendered = 0;
     for _ in 0..30 {
@@ -635,11 +638,10 @@ fn extended_reading_keeps_the_cache_bounded() {
         }
         let doc = app.active_doc().unwrap();
         rendered = rendered.max(doc.cache.len());
+        let total: usize = app.docs.iter().map(|d| d.memory_bytes()).sum();
         assert!(
-            doc.cache.memory_bytes() <= doc.cache.limit_bytes(),
-            "cache grew to {} bytes with a {} byte budget",
-            doc.cache.memory_bytes(),
-            doc.cache.limit_bytes()
+            total <= budget,
+            "the cache grew to {total} bytes with a {budget} byte budget"
         );
     }
     let doc = app.active_doc().unwrap();
@@ -655,6 +657,74 @@ fn extended_reading_keeps_the_cache_bounded() {
         app.active_doc().map(|d| !d.cache.is_empty()).unwrap_or(false)
     }));
     assert_eq!(app.active_doc().unwrap().current_page(), 0);
+}
+
+/// Nothing caps the number of documents: the reader opens whatever it is given
+/// and lets the page cache look after itself, like a desktop PDF application.
+#[test]
+fn the_reader_opens_as_many_documents_as_it_is_given() {
+    if !common::pdfium_available() {
+        return;
+    }
+    let dir = TempDir::new("viewer-many-docs");
+    let mut app = App::new(Engine::start(), None, None);
+    app.window = Size::new(1000.0, 800.0);
+    let f = font();
+    let mut bmp = Bitmap::new(1000, 800);
+    // Nine documents, four pages each: far more than a fixed per-document budget
+    // would allow to stay warm at once.
+    let mut paths = Vec::new();
+    for i in 0..9 {
+        let pages: Vec<TestPage> = (0..4)
+            .map(|p| {
+                TestPage::a4(0).with_text(&[&format!("Document {}", i + 1), &format!("Page {}", p + 1)])
+            })
+            .collect();
+        paths.push(PdfBuilder::new(pages).write_to(&dir.join(&format!("doc{}.pdf", i))));
+    }
+    for path in &paths {
+        app.open_path(path.display().to_string().into(), None);
+    }
+    assert!(
+        pump(&mut app, &mut bmp, &f, |app| {
+            app.docs.len() == 9 && app.docs.iter().all(|d| d.is_ready())
+        }),
+        "every document opens"
+    );
+    let stats = app.memory_stats();
+    assert!(stats.automatic, "the cache sizes itself");
+    assert!(stats.physical > 0, "the machine's memory was read");
+    // Read every document in turn; the global cache must never run away.
+    for index in 0..9 {
+        app.active = index;
+        for _ in 0..3 {
+            app.frame(&press(Key::PageDown, false, false), &mut bmp, &f);
+            for _ in 0..3 {
+                app.tick(app.now());
+                app.frame(&input_none(), &mut bmp, &f);
+            }
+        }
+        let stats = app.memory_stats();
+        assert!(
+            stats.used <= stats.budget,
+            "document {index}: {} bytes cached with a {} byte budget",
+            stats.used,
+            stats.budget
+        );
+        assert!(
+            !app.docs[index].cache.is_empty(),
+            "document {index} renders its page"
+        );
+    }
+    // Every tab is still there and usable after being read and evicted.
+    assert_eq!(app.docs.len(), 9);
+    assert!(app.docs.iter().all(|d| d.is_ready()));
+    app.active = 0;
+    app.docs[0].cache.clear();
+    assert!(
+        pump(&mut app, &mut bmp, &f, |app| !app.docs[0].cache.is_empty()),
+        "an evicted document renders again when it comes back"
+    );
 }
 
 /// Closing the app must remember the tabs (order and which one was active), the
@@ -1122,15 +1192,14 @@ fn settings_dialog_changes_and_saves_preferences() {
             "resume policy buttons select a policy"
         );
 
-        // The smallest cache budget offered must apply to the app right away.
+        // Memory is not something to configure any more: the row is a read-out,
+        // and clicking it cannot hand the app a fixed budget.
         app.frame(&input_none(), &mut bmp, &font);
-        click_at(&mut app, &mut bmp, &font, layout.budget_buttons[0].center());
-        assert_eq!(
-            app.cache_budget,
-            pdf_rust::app::CACHE_BUDGET_MIN,
-            "a budget button updates the live cache budget"
-        );
-        assert_eq!(app.settings.cache_mb, pdf_rust::app::CACHE_BUDGET_MIN / (1024 * 1024));
+        let budget = app.cache_budget;
+        click_at(&mut app, &mut bmp, &font, layout.memory_line.center());
+        assert_eq!(app.cache_budget, budget, "the memory row is informational");
+        assert_eq!(app.settings.cache_mb, 0, "no fixed budget is stored");
+        assert!(app.memory_stats().automatic, "the cache sizes itself");
 
         app.frame(&input_none(), &mut bmp, &font);
         let restore = app.settings.restore_session;
@@ -1158,11 +1227,7 @@ fn settings_dialog_changes_and_saves_preferences() {
         pdf_rust::app::dialogs::ResumePolicy::Always,
         "resume policy persisted"
     );
-    assert_eq!(
-        saved.cache_mb,
-        pdf_rust::app::CACHE_BUDGET_MIN / (1024 * 1024),
-        "cache budget persisted"
-    );
+    assert_eq!(saved.cache_mb, 0, "the budget stays automatic across restarts");
     assert!(!saved.restore_session, "session restore preference persisted");
     assert_eq!(saved.highlight_color, 0xFF9A_D0F5, "highlight colour persisted");
 }

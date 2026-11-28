@@ -38,19 +38,20 @@ warnings) and `--features win32-syntax-check` for the Windows shell.
 | 9 | Cross-platform testing, security review, release | **done (0.2.0)** | see the checklists below |
 | 10 | One global memory budget, session recovery, keyboard focus, glyph fallback | **done (0.2.0)** | `App::enforce_cache_budget`, `open_documents` table, `UiState::end_frame`, `Font::drawable` |
 | 11 | Password-protected documents fixed, prompt masked | **done (0.2.1)** | painter no longer drops the dialog before the action; `password_field` masks input |
-| 12 | Annotations, page management, OCR, reading modes, library | planned | deliberately after the reliability round in 0.2.0 |
+| 12 | Horizontal panning, automatic memory sizing | **done (0.2.2)** | `ViewLayout::scroll_x`/`max_scroll_x`, `widgets::h_scrollbar`, `Input::wheel_x`; `auto_cache_budget` + `App::adapt_cache_budget` |
+| 13 | Annotations, page management, OCR, reading modes, library | planned | Unicode shaping and a screen-reader bridge come first |
 
 ## Verified so far
 
-* `cargo test` — 131 unit + 3 CLI + 10 PDF engine + 34 viewer tests (plus the
+* `cargo test` — 137 unit + 3 CLI + 10 PDF engine + 36 viewer tests (plus the
   fixture generators), all green, run in parallel against real PDFium 152.0.7934.
   Zero compiler warnings.
 * `cargo check --features win32-syntax-check` type-checks the Win32 shell and its
   GDI printing path on Linux; a deliberately broken line proves the feature really
   compiles `src/platform/win32.rs`.
-* `--selftest` on a 200-page document (release, 1180×860): first frame 7.7 ms,
-  steady frame 1.36 ms, peak memory 19.0 MB. See `docs/testing.md` for the field
-  descriptions.
+* `--selftest` on a 200-page document (release, 1180×860): first frame 3.9 ms,
+  steady frame 1.31 ms, peak memory 17.9 MB, page cache 6.9 MB. See
+  `docs/testing.md` for the field descriptions.
 * The panel clip, the widget contract, whole-document search, single-document
   close, thumbnail navigation/paging and the Windows shell changes are covered by
   headless tests (`tests/viewer.rs`, `src/ui/canvas.rs`); rendering a dark,
@@ -91,14 +92,20 @@ each one is verified today:
 | A 20-page PDF opened on page 10 restores page 10 after closing and reopening | met | `reading_position_survives_restart`, `db::reopening_the_same_file_keeps_the_session`, `--page 10` + `session` row |
 | Restoration survives a full machine restart | met by construction | session rows are committed to SQLite (WAL, `synchronous=NORMAL`, autosave ≤2 s, `save_all()` on quit); a restart is indistinguishable from the process restart the tests perform |
 | Zoom and rotation persist | met | session row stores zoom mode/value, rotation and view mode; covered by `reading_position_survives_restart` and `settings_round_trip_through_the_database` |
-| Large PDFs read without excessive memory | met | 1000-page engine test; bounded cache (192 MB, never evicts the visible page) + 8192 px/40 MP clamps; `extended_reading_keeps_the_cache_bounded`; `--selftest` reports 17.8 MB peak on the 200-page benchmark |
-| Multiple PDFs open | met | tabs (`tabs_and_single_page_mode`), tab bar, drag & drop of a second file |
+| Large PDFs read without excessive memory | met | 1000-page engine test; automatic cache budget derived from physical RAM and adapted to pressure (never evicts the visible page) + 8192 px/40 MP clamps; `extended_reading_keeps_the_cache_bounded`, `the_reader_opens_as_many_documents_as_it_is_given`; `--selftest` reports 17.9 MB peak on the 200-page benchmark |
+| Multiple PDFs open | met | tabs (`tabs_and_single_page_mode`), tab bar, drag & drop of a second file; there is no upper limit — nine documents in `the_reader_opens_as_many_documents_as_it_is_given`, and the cache budget grows to keep them warm |
 | Windows installer and portable distribution work | built by CI, **not hand-tested** | `.github/workflows/release.yml` builds `pdf-rust-0.1.0-setup.exe` and `pdf-rust-0.1.0-win64.zip` on `windows-latest` and attaches them to the release; installation itself needs a Windows machine (see limitations) |
 | Linux package works | met (packages built and inspected; install not performed here) | `.deb` built with `dpkg-deb`, AppDir runs in place (`AppRun --selftest`) |
 | Recognised as a PDF reader by both systems | met on Linux, scripted on Windows | `application/pdf` MIME + desktop entry + AppStream; Windows ProgID + `OpenWithProgids` + `Applications` entry |
-| Critical features have automated or documented manual tests | met | 159 automated tests plus the manual matrix in `docs/testing.md` |
+| Critical features have automated or documented manual tests | met | 188 automated tests plus the manual matrix in `docs/testing.md` |
 | Source pushed to the configured remote | met | fast-forward pushes to `origin` after every milestone |
 
+* 0.2.2 round, each covered by tests: horizontal panning with a scrollbar
+  (`a_zoomed_page_pans_sideways_with_a_horizontal_scrollbar`, three layout unit
+  tests), the automatic memory budget (`the_cache_budget_follows_the_machine_by_default`,
+  `the_automatic_budget_scales_with_physical_memory`, `the_automatic_budget_adapts_to_pressure`,
+  `an_override_round_trips_but_an_old_fixed_budget_becomes_automatic`,
+  `the_reader_opens_as_many_documents_as_it_is_given`).
 * 0.2.0 reliability round, each covered by tests: one shared cache budget over all
   documents with protected visible pages, memory-pressure bands, full session
   restore (tabs/order/active tab/sidebar/window rectangle) including detection of

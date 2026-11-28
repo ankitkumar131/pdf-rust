@@ -10,6 +10,8 @@ Rust with **zero third-party crates**.
 * Continuous and single-page reading with smooth (animated) scrolling,
   thumbnails, table of contents, full-text search, text selection and copy,
   rotation, printing and link handling.
+* **Nothing to configure about memory.** Open as many documents as you like: the
+  page cache sizes itself from the machine's RAM and adapts as you go.
 * Light and dark themes, full-screen and presentation modes, keyboard-first.
 * A steady frame costs **~1.6 ms** on a 200-page document (release build,
   1180×860) — see [Performance](#performance).
@@ -35,13 +37,11 @@ painted by the viewer itself with `pdf-rust --screenshot`; see
 
 ## Status
 
-**0.2.0** adds one shared memory budget for every open document (with pressure
-feedback in the status bar and a diagnostics panel), full session recovery (tabs,
-order, active tab, sidebar, window rectangle, crash detection), keyboard focus
-traversal with a visible ring, glyph fallback for text the embedded font cannot
-draw, and a hardened PDF boundary (one-time PDFium init/shutdown, page-count cap,
-typed password errors, private `0700`/`0600` print scratch files). See the
-[0.2.0 release notes](docs/release-0.2.0.md).
+**0.2.2** makes sure a zoomed page can actually be read: pages that are wider than
+the window now pan sideways with a horizontal scrollbar, Shift+wheel and tilt
+wheels, and the page cache sizes itself from the machine's memory instead of a
+figure in the settings dialog. See the
+[0.2.2 release notes](docs/release-0.2.2.md).
 
 Milestones 1–5 of the plan in [`DEVELOPMENT.md`](DEVELOPMENT.md) are implemented:
 architecture, PDFium rendering, navigation/zoom/rotation, SQLite-backed reading
@@ -140,7 +140,7 @@ build, 1180×860 window (numbers from [`docs/testing.md`](docs/testing.md)):
 | status bar | ~0.05 ms |
 | PDFium page render | ~0.1–0.3 ms |
 | peak memory | ~19 MB |
-| render cache | ~7 MB of the 192 MiB budget shared by all documents |
+| render cache | ~7 MB of the automatic budget shared by all documents |
 
 Getting there meant removing three invisible costs (stroking that visited every
 pixel of the page box, full-rectangle shadows, resampling thumbnails every frame);
