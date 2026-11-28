@@ -936,8 +936,37 @@ fn paint_content(ui: &mut Ui, c: &mut Chrome) {
         }
     }
 
+    // Horizontal scrollbar: only when the page is wider than the reading area,
+    // i.e. when the user has zoomed in past the window width.
+    let max_x = doc.layout.max_scroll_x();
+    if max_x > 0.5 {
+        let mut scroll_x = doc.scroll_x;
+        let changed = widgets::h_scrollbar(
+            ui,
+            id("page-scroll-x"),
+            Rect::new(
+                content.x + 2.0,
+                content.bottom() - Metrics::SCROLLBAR_W - 2.0,
+                content.w - 4.0 - Metrics::SCROLLBAR_W,
+                Metrics::SCROLLBAR_W,
+            ),
+            doc.layout.doc_w,
+            content.w,
+            &mut scroll_x,
+        );
+        if changed {
+            doc.scroll_x_to(scroll_x, content.size(), false);
+        }
+    }
+
     // Vertical scrollbar for the document.
     let mut scroll = doc.scroll;
+    let vertical_h = if max_x > 0.5 {
+        // Leave the corner to the horizontal bar so the two never overlap.
+        content.h - Metrics::SCROLLBAR_W - 4.0
+    } else {
+        content.h - 4.0
+    };
     let changed = widgets::scrollbar(
         ui,
         id("page-scroll"),
@@ -945,7 +974,7 @@ fn paint_content(ui: &mut Ui, c: &mut Chrome) {
             content.right() - Metrics::SCROLLBAR_W - 2.0,
             content.y + 2.0,
             Metrics::SCROLLBAR_W,
-            content.h - 4.0,
+            vertical_h,
         ),
         doc.layout.total_h,
         content.h,

@@ -901,6 +901,163 @@ fn smooth_scrolling_eases_towards_the_target() {
     assert!(after - before > 30.0, "an unsmoothed wheel step is ~60 px");
 }
 
+/// A page that has been zoomed past the window width must be pannable: the
+/// horizontal scrollbar appears, the wheel pans sideways, and dragging the
+/// scrollbar reaches the far edge of the page.
+#[test]
+fn a_zoomed_page_pans_sideways_with_a_horizontal_scrollbar() {
+    if !common::pdfium_available() {
+        return;
+    }
+    let dir = TempDir::new("viewer-pan-x");
+    let path = build_pdf(&dir, 2);
+    let mut app = App::new(Engine::start(), None, None);
+    app.window = Size::new(900.0, 700.0);
+    app.open_path(path, None);
+    let f = font();
+    let mut bmp = Bitmap::new(900, 700);
+    assert!(pump(&mut app, &mut bmp, &f, |app| {
+        app.active_doc().map(|d| d.is_ready()).unwrap_or(false)
+    }));
+
+    // Fit-width: the page fits, so there is nothing to pan and no bar.
+    let content = app.content_rect();
+    app.active_doc_mut()
+        .unwrap()
+        .set_zoom(ZoomMode::FitWidth, 1.0, content.size());
+    app.frame(&input_none(), &mut bmp, &f);
+    // The thumb sits at the left end of the bar, so this is where to look.
+    let bar_probe = |bmp: &Bitmap| -> u32 {
+        bmp.get((content.x as u32) + 8, (content.bottom() as u32) - 7).0 & 0x00FF_FFFF
+    };
+    // With the page centred, the far left of the reading area is bare background.
+    let background_probe = |bmp: &Bitmap| -> u32 {
+        bmp.get((content.x as u32) + 8, (content.y as u32) + 8).0 & 0x00FF_FFFF
+    };
+    assert_eq!(
+        app.active_doc().unwrap().layout.max_scroll_x(),
+        0.0,
+        "a fitted page cannot pan"
+    );
+    assert_eq!(
+        bar_probe(&bmp),
+        background_probe(&bmp),
+        "no bar while the page fits"
+    );
+
+    // Zoom in well past the window width.
+    app.active_doc_mut()
+        .unwrap()
+        .set_zoom(ZoomMode::Custom, 3.0, content.size());
+    app.frame(&input_none(), &mut bmp, &f);
+    let doc = app.active_doc().unwrap();
+    assert!(doc.can_pan_x(), "a 3x page is wider than the window");
+    // Zooming in keeps the reader where they were: the page grows around the
+    // middle of the view instead of snapping to its left edge.
+    let centred = doc.layout.max_scroll_x() * 0.5;
+    assert!(
+        (doc.scroll_x - centred).abs() < 2.0,
+        "the zoom stays centred ({:.1} vs {:.1})",
+        doc.scroll_x,
+        centred
+    );
+
+    // Park at the left edge: the scrollbar thumb must be there now.
+    app.active_doc_mut()
+        .unwrap()
+        .scroll_x_to(0.0, content.size(), false);
+    app.frame(&input_none(), &mut bmp, &f);
+    assert_eq!(app.active_doc().unwrap().scroll_x, 0.0);
+    let thumb = bar_probe(&bmp);
+    assert_ne!(
+        thumb,
+        background_probe(&bmp),
+        "the horizontal scrollbar is painted over the page"
+    );
+    let (r, g, b) = ((thumb >> 16) & 0xFF, (thumb >> 8) & 0xFF, thumb & 0xFF);
+    assert!(
+        r.abs_diff(g) < 8 && g.abs_diff(b) < 8 && r < 0xE8,
+        "the bar is a neutral grey thumb (#{thumb:06X})"
+    );
+
+    // Shift+wheel pans right, and left again.
+    let mut wheel = input_none();
+    wheel.mouse = content.center();
+    wheel.wheel = -1.0;
+    wheel.shift = true;
+    app.frame(&wheel, &mut bmp, &f);
+    let panned = app.active_doc().unwrap().scroll_x;
+    assert!(
+        (panned - 60.0).abs() < 1.0,
+        "Shift+wheel pans right by one step (got {panned})"
+    );
+    let mut wheel = input_none();
+    wheel.mouse = content.center();
+    wheel.wheel = 1.0;
+    wheel.shift = true;
+    app.frame(&wheel, &mut bmp, &f);
+    assert!(
+        app.active_doc().unwrap().scroll_x.abs() < 1.0,
+        "Shift+wheel pans left again ({})",
+        app.active_doc().unwrap().scroll_x
+    );
+
+    // A tilt wheel / sideways touchpad swipe does the same.
+    let mut tilt = input_none();
+    tilt.mouse = content.center();
+    tilt.wheel_x = 1.0;
+    app.frame(&tilt, &mut bmp, &f);
+    assert!(
+        (app.active_doc().unwrap().scroll_x - 60.0).abs() < 1.0,
+        "a horizontal wheel pans right"
+    );
+
+    // Dragging the thumb to the far right reaches the end of the page.
+    let thumb_y = content.bottom() - 7.0;
+    let mut grab = input_none();
+    grab.mouse = Point::new(content.x + 8.0, thumb_y);
+    grab.down = true;
+    grab.pressed = true;
+    app.frame(&grab, &mut bmp, &f);
+    let mut drag = input_none();
+    drag.mouse = Point::new(content.right() - 6.0, thumb_y);
+    drag.down = true;
+    app.frame(&drag, &mut bmp, &f);
+    let doc = app.active_doc().unwrap();
+    let max = doc.layout.max_scroll_x();
+    assert!(
+        (doc.scroll_x - max).abs() < 1.0,
+        "the thumb drag reaches the right edge ({:.1} of {:.1})",
+        doc.scroll_x,
+        max
+    );
+    let mut release = input_none();
+    release.mouse = Point::new(content.right() - 6.0, thumb_y);
+    release.released = true;
+    app.frame(&release, &mut bmp, &f);
+
+    // At the end of the pan the far edge of the page sits inside the reading
+    // area, in front of the reader instead of off-screen.
+    let doc = app.active_doc().unwrap();
+    let geom = doc.layout.pages[0];
+    let rect = doc.layout.page_screen_rect(&geom, content);
+    let margin = pdf_rust::app::layout::VIEW_MARGIN;
+    assert!(rect.x < content.x, "the left side has scrolled away ({})", rect.x);
+    assert!(
+        (rect.right() - (content.right() - margin)).abs() < 1.0,
+        "the right edge is on screen ({})",
+        rect.right()
+    );
+
+    // Zooming back out clears the offset instead of leaving a stale pan.
+    app.active_doc_mut()
+        .unwrap()
+        .set_zoom(ZoomMode::FitWidth, 1.0, content.size());
+    app.frame(&input_none(), &mut bmp, &f);
+    assert_eq!(app.active_doc().unwrap().scroll_x, 0.0);
+    assert!(!app.active_doc().unwrap().can_pan_x());
+}
+
 // ---------------------------------------------------------------- reported bugs
 
 fn click_at(app: &mut App, bmp: &mut Bitmap, f: &Font, at: Point) {

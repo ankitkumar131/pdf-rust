@@ -80,6 +80,9 @@ pub struct Input {
     pub double_click: bool,
     pub right_pressed: bool,
     pub wheel: f32,
+    /// Horizontal wheel (tilt wheel, touchpad sideways swipe, Shift+wheel).
+    /// Positive scrolls the content right.
+    pub wheel_x: f32,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
@@ -117,6 +120,7 @@ impl Input {
         self.right_pressed = false;
         self.double_click = false;
         self.wheel = 0.0;
+        self.wheel_x = 0.0;
         self.paste = None;
     }
 }

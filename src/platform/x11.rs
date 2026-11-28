@@ -949,6 +949,13 @@ impl Shell {
                             input.wheel = if ev.button == 4 { 1.0 } else { -1.0 };
                         }
                     }
+                    // Buttons 6 and 7 are the horizontal wheel (tilt wheels and
+                    // sideways touchpad swipes).
+                    6 | 7 => {
+                        if pressed {
+                            input.wheel_x = if ev.button == 7 { 1.0 } else { -1.0 };
+                        }
+                    }
                     _ => {}
                 }
                 input.shift = ev.state & SHIFT_MASK != 0;

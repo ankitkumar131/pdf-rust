@@ -134,6 +134,7 @@ const WM_LBUTTONUP: u32 = 0x0202;
 const WM_RBUTTONDOWN: u32 = 0x0204;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DROPFILES: u32 = 0x0233;
 const WM_GETMINMAXINFO: u32 = 0x0024;
@@ -647,6 +648,14 @@ extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: Wparam, lparam: Lparam
             shell.input.mouse = Point::new(pt.x as f32, pt.y as f32);
             let delta = ((wparam >> 16) & 0xFFFF) as i16 as f32 / 120.0;
             shell.input.wheel += delta;
+            modifiers(&mut shell.input);
+            0
+        }
+        WM_MOUSEHWHEEL => {
+            // Positive deltas scroll the content to the right, which is the same
+            // sign convention the X11 button-7 path uses.
+            let delta = ((wparam >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            shell.input.wheel_x += delta;
             modifiers(&mut shell.input);
             0
         }

@@ -2365,8 +2365,28 @@ impl App {
 
         let regions = self.regions();
 
+        // Horizontal wheel, or Shift+wheel: pan sideways through a zoomed page.
+        // A tilt wheel reports its own axis; Shift+wheel reuses the vertical one,
+        // where "scroll down" means "move right" just like it means "move down".
+        let pan_x = if input.wheel_x != 0.0 {
+            input.wheel_x
+        } else if input.shift {
+            -input.wheel
+        } else {
+            0.0
+        };
+        let in_content = regions.content.contains(input.mouse) && !self.dialogs.any();
+        let mut panned_x = false;
+        if in_content && pan_x != 0.0 {
+            let viewport = regions.content.size();
+            if let Some(doc) = self.active_doc_mut() {
+                panned_x = doc.can_pan_x();
+                doc.scroll_x_by(pan_x * 60.0, viewport);
+            }
+        }
+
         // Wheel: scroll the page area, Ctrl+wheel zooms around the pointer.
-        if regions.content.contains(input.mouse) && input.wheel != 0.0 && !self.dialogs.any() {
+        if in_content && input.wheel != 0.0 && !panned_x {
             if input.ctrl {
                 let zoom = self
                     .active_doc()

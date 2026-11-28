@@ -86,6 +86,9 @@ pub struct DocView {
     pub session: SessionRow,
     /// Scroll offset in pixels (document space, or page space in single mode).
     pub scroll: f32,
+    /// Horizontal scroll offset, non-zero only when a page is wider than the
+    /// viewport (zoomed in, or a landscape page in a narrow window).
+    pub scroll_x: f32,
     /// Where a smooth scroll is heading, in the same units as `scroll`.
     smooth_target: Option<f32>,
     pub layout: ViewLayout,
@@ -137,6 +140,7 @@ impl DocView {
             state: DocState::Loading,
             session,
             scroll: 0.0,
+            scroll_x: 0.0,
             smooth_target: None,
             layout: ViewLayout::default(),
             cache: PageCache::new(cache_limit),
@@ -199,9 +203,9 @@ impl DocView {
         // Lay the document out and restore the reading position. The page in the
         // session is authoritative here: it is what the user last looked at.
         let anchor = session.last_page.saturating_sub(1);
-        let first = layout::build_layout(&info, &session, viewport, 0.0);
+        let first = layout::build_layout(&info, &session, viewport, 0.0, 0.0);
         let scroll = first.scroll_for(anchor, session.scroll_frac);
-        let mut placed = layout::build_layout(&info, &session, viewport, scroll);
+        let mut placed = layout::build_layout(&info, &session, viewport, scroll, 0.0);
         placed.scroll = scroll.min(placed.max_scroll());
         self.jump_to(placed.scroll);
         self.layout = placed;
@@ -216,9 +220,11 @@ impl DocView {
         };
         // In continuous mode the anchor page is derived from the scroll offset,
         // so keep the previously visible page to avoid feedback loops.
-        let layout = layout::build_layout(&info, &self.session, viewport, self.scroll);
+        let layout =
+            layout::build_layout(&info, &self.session, viewport, self.scroll, self.scroll_x);
         let current = layout.current_page();
         self.scroll = layout.scroll;
+        self.scroll_x = layout.scroll_x;
         self.layout = layout;
         self.session.last_page = current + 1;
     }
@@ -226,6 +232,33 @@ impl DocView {
     /// Scrolls by `delta` pixels, keeping the session page in sync.
     pub fn scroll_by(&mut self, delta: f32, viewport: Size) {
         self.scroll_to(self.scroll + delta, viewport, false);
+    }
+
+    /// Pans sideways by `delta` pixels (only has an effect when zoomed in).
+    pub fn scroll_x_by(&mut self, delta: f32, viewport: Size) {
+        self.scroll_x_to(self.scroll_x + delta, viewport, false);
+    }
+
+    /// Pans sideways to an absolute offset.
+    pub fn scroll_x_to(&mut self, target: f32, viewport: Size, animate: bool) {
+        if !self.is_ready() {
+            return;
+        }
+        let max = self.layout.max_scroll_x();
+        let target = target.clamp(0.0, max);
+        let _ = animate;
+        if (target - self.scroll_x).abs() < 0.01 {
+            return;
+        }
+        self.scroll_x = target;
+        self.recompute_layout(viewport);
+        self.scroll_x = self.layout.scroll_x;
+        self.dirty = true;
+    }
+
+    /// How many pages fit across the viewport at the current zoom (0 = 1 page).
+    pub fn can_pan_x(&self) -> bool {
+        self.layout.max_scroll_x() > 0.5
     }
 
     /// Scrolls to an absolute offset, either immediately or by animating
@@ -312,6 +345,9 @@ impl DocView {
         // of it that is above the viewport, then restore after relayout.
         let anchor_page = self.layout.current_page();
         let anchor_frac = self.layout.scroll_fraction(anchor_page);
+        // Keep whatever the reader was looking at horizontally: zooming in should
+        // expand around the middle of the view, not snap to the left edge.
+        let anchor_x = self.layout.center_fraction_x(anchor_page);
         self.session.zoom_mode = mode;
         if mode == ZoomMode::Custom {
             self.session.zoom = zoom.clamp(layout::MIN_ZOOM, layout::MAX_ZOOM);
@@ -319,6 +355,7 @@ impl DocView {
         self.session.last_page = anchor_page + 1;
         self.recompute_layout(viewport);
         self.jump_to(self.layout.scroll_for(anchor_page, anchor_frac));
+        self.scroll_x = self.layout.scroll_x_for(anchor_page, anchor_x);
         self.recompute_layout(viewport);
         self.dirty = true;
     }

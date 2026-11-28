@@ -267,6 +267,52 @@ pub fn scrollbar(
     changed
 }
 
+/// A horizontal scrollbar: identical in behaviour to [`scrollbar`], but it runs
+/// left to right and only appears when the content is wider than the viewport.
+pub fn h_scrollbar(
+    ui: &mut Ui,
+    id: Id,
+    track: Rect,
+    content_w: f32,
+    viewport_w: f32,
+    offset: &mut f32,
+) -> bool {
+    if content_w <= viewport_w + 0.5 || track.w < 16.0 {
+        *offset = 0.0;
+        return false;
+    }
+    let max_offset = (content_w - viewport_w).max(0.0);
+    *offset = offset.clamp(0.0, max_offset);
+    let thumb_w = (viewport_w / content_w * track.w).clamp(24.0, track.w);
+    let travel = track.w - thumb_w;
+    let mut changed = false;
+    let thumb_x = track.x + travel * (*offset / max_offset).clamp(0.0, 1.0);
+
+    let wide = Rect::new(track.x, track.y - 3.0, track.w, track.h + 6.0);
+    let _ = ui.interact(id, wide, true);
+    let hovered = ui.hovered(wide) || ui.state.dragging() == Some(id);
+    if ui.state.dragging() == Some(id) {
+        // The thumb centre follows the pointer while dragging.
+        let rel = ((ui.input.mouse.x - track.x - thumb_w * 0.5) / travel.max(1.0)).clamp(0.0, 1.0);
+        let new_offset = rel * max_offset;
+        if (new_offset - *offset).abs() > 0.01 {
+            *offset = new_offset;
+            changed = true;
+        }
+    } else if hovered && ui.input.wheel != 0.0 {
+        *offset = (*offset - ui.input.wheel * 60.0).clamp(0.0, max_offset);
+        changed = true;
+    }
+    let color = if hovered {
+        ui.theme.scrollbar_hover
+    } else {
+        ui.theme.scrollbar
+    };
+    let thumb_rect = Rect::new(thumb_x, track.y + 2.0, thumb_w, track.h - 4.0);
+    ui.bmp.fill_round_rect(thumb_rect, thumb_rect.h * 0.5, color);
+    changed
+}
+
 /// State of a single-line text field.
 #[derive(Debug, Clone, Default)]
 pub struct TextField {
